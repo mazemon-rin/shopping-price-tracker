@@ -1,0 +1,2 @@
+id,productId,storeId,amount,date,kind,tax,taxRate,memo
+history-price-1,history-product-1,history-store-1,250,2026-10-10,通常価格,税込,,購入履歴保持テスト

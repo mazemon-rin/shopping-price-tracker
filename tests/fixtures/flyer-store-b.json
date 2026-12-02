@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "flyer": {
+    "id": "smoke-20261020-store-b",
+    "storeName": "テストスーパーB店",
+    "startsOn": "2026-10-19",
+    "endsOn": "2026-10-24",
+    "sourceName": "画面取込テスト用",
+    "sourceHash": "test-source-hash-b"
+  },
+  "items": [
+    {
+      "productName": "テスト牛乳 1L",
+      "manufacturer": "テストメーカー",
+      "category": "乳製品",
+      "amount": 120,
+      "tax": "税込",
+      "reviewStatus": "confirmed",
+      "weightGrams": "",
+      "unitCount": "",
+      "quantityUnit": "本",
+      "memo": "テスト用サンプル"
+    }
+  ]
+}

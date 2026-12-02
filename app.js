@@ -109,6 +109,8 @@ let nearbySearchRadiusKm = 3;
 let nearbySearchExpanded = false;
 const searchResponseCache = new Map();
 let bestPriceGroups = [];
+let approvedFlyerSourceHash = "";
+let flyerOriginalObjectUrl = "";
 
 const els = {
   tabs: document.querySelectorAll(".tab-button"),
@@ -125,6 +127,7 @@ const els = {
   storeList: document.getElementById("storeList"),
   priceList: document.getElementById("priceList"),
   bestPriceList: document.getElementById("bestPriceList"),
+  activeFlyerList: document.getElementById("activeFlyerList"),
   priceProduct: document.getElementById("priceProduct"),
   priceStore: document.getElementById("priceStore"),
   chartProduct: document.getElementById("chartProduct"),
@@ -138,7 +141,9 @@ document.addEventListener("DOMContentLoaded", () => {
   bindEvents();
   renderBarcodeHelp();
   renderQuickCategoryTabs();
+  document.getElementById("planMode").value = state.planMode;
   render();
+  restoreFlyerOriginalLink();
 });
 
 function bindEvents() {
@@ -155,6 +160,8 @@ function bindEvents() {
   document.getElementById("quickProductName").addEventListener("change", handleQuickProductNameInput);
   document.getElementById("quickPriceStore").addEventListener("input", clearNearbyStoreResults);
   document.getElementById("quickPriceStore").addEventListener("change", clearNearbyStoreResults);
+  document.getElementById("quickPriceStore").addEventListener("change", applyStoreTaxDefault);
+  document.getElementById("priceStore").addEventListener("change", applyStoreTaxDefaultForPrice);
   document.getElementById("quickProductCategory").addEventListener("input", markQuickCategoryEdited);
   document.getElementById("quickCategoryTabs").addEventListener("click", selectQuickCategoryTab);
   document.getElementById("searchOpenFoodFacts").addEventListener("click", searchOpenFoodFacts);
@@ -181,6 +188,24 @@ function bindEvents() {
   document.getElementById("resetPrice").addEventListener("click", resetPriceForm);
   document.getElementById("clearAll").addEventListener("click", clearAllData);
   document.getElementById("importCsv").addEventListener("click", importCsv);
+  document.getElementById("importFlyerJson").addEventListener("click", importFlyerJson);
+  document.getElementById("wantedSearchForm").addEventListener("submit", addWantedItem);
+  document.getElementById("wantedSearch").addEventListener("input", renderWantedSearchResults);
+  document.getElementById("wantedSearchResults").addEventListener("click", handleWantedSearchClick);
+  document.getElementById("wantedList").addEventListener("click", handleWantedListClick);
+  document.getElementById("todayDealsList").addEventListener("click", handleDealListClick);
+  document.getElementById("dealSearch").addEventListener("input", renderTodayDeals);
+  document.getElementById("dealStoreFilter").addEventListener("change", renderTodayDeals);
+  document.getElementById("buildPlan").addEventListener("click", renderShoppingPlan);
+  document.getElementById("storeShoppingLists").addEventListener("click", handleShoppingPlanClick);
+  document.getElementById("planMode").addEventListener("change", (event) => { state.planMode = event.target.value; saveState(); renderShoppingPlan(); });
+  document.getElementById("flyerOriginalFile").addEventListener("change", resetFlyerApproval);
+  document.getElementById("approveFlyer").addEventListener("click", approveFlyerSource);
+  document.getElementById("openFlyerUrlFresh").addEventListener("click", openFlyerUrlFresh);
+  document.getElementById("copyFlyerPrompt").addEventListener("click", copyFlyerExtractionPrompt);
+  document.getElementById("exportBackup").addEventListener("click", exportJsonBackup);
+  document.getElementById("importBackup").addEventListener("click", importJsonBackup);
+  document.getElementById("flyerManagementList").addEventListener("click", handleFlyerManagementClick);
   els.chartProduct.addEventListener("change", drawCharts);
 
   document.querySelectorAll("[data-export]").forEach((button) => {
@@ -206,13 +231,17 @@ function isIphoneSafari() {
 }
 
 function loadState() {
-  const fallback = { products: [], stores: [], prices: [] };
+  const fallback = { products: [], stores: [], prices: [], flyerOffers: [], shoppingItems: [], flyerSources: [], planMode: "balanced" };
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY)) || fallback;
     return {
       products: Array.isArray(saved.products) ? saved.products.map(migrateProduct) : [],
       stores: Array.isArray(saved.stores) ? saved.stores.map(migrateStore) : [],
-      prices: Array.isArray(saved.prices) ? saved.prices : []
+      prices: Array.isArray(saved.prices) ? saved.prices : [],
+      flyerOffers: Array.isArray(saved.flyerOffers) ? saved.flyerOffers : [],
+      shoppingItems: Array.isArray(saved.shoppingItems) ? saved.shoppingItems : [],
+      flyerSources: Array.isArray(saved.flyerSources) ? saved.flyerSources : [],
+      planMode: ["balanced", "fewStores", "savings"].includes(saved.planMode) ? saved.planMode : "balanced"
     };
   } catch {
     return fallback;
@@ -244,7 +273,9 @@ function migrateStore(store) {
     externalId: store.externalId || "",
     source: store.source || (store.name ? "手入力" : ""),
     lastUsedAt: store.lastUsedAt || "",
-    useCount: Number(store.useCount) || 0
+    useCount: Number(store.useCount) || 0,
+    taxDisplayDefault: ["税込", "税抜"].includes(store.taxDisplayDefault) ? store.taxDisplayDefault
+      : /ルミエール|コスモス/.test(store.name || "") ? "税込" : ""
   };
 }
 
@@ -254,6 +285,11 @@ function finiteNumberOrEmpty(value) {
 }
 
 function saveState() {
+  const expiredSources = state.flyerSources.filter((source) => FlyerLogic.isPastRetentionPeriod(source.endsOn, today()));
+  state.flyerOffers = FlyerLogic.pruneExpiredFlyerOffers(state, today()).flyerOffers;
+  state.flyerSources = state.flyerSources.filter((source) => !FlyerLogic.isPastRetentionPeriod(source.endsOn, today()));
+  if (expiredSources.some((source) => source.hash === approvedFlyerSourceHash)) approvedFlyerSourceHash = "";
+  expiredSources.forEach((source) => FlyerStorage.remove(source.hash).catch(() => {}));
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
 }
 
@@ -262,7 +298,11 @@ function uid() {
 }
 
 function today() {
-  return new Date().toISOString().slice(0, 10);
+  const date = new Date();
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
 }
 
 function yen(value) {
@@ -290,7 +330,7 @@ function escapeHtml(value) {
 }
 
 function showTab(tabId) {
-  const moreTabs = ["stores", "prices", "charts", "data"];
+  const moreTabs = ["quick", "dashboard", "products", "stores", "prices", "charts", "data"];
   els.tabs.forEach((button) => {
     const active = button.dataset.tab === tabId
       || (button.dataset.tab === "more" && moreTabs.includes(tabId));
@@ -311,6 +351,11 @@ function render() {
   renderPrices();
   renderQuickRecent();
   renderBestPrices();
+  renderActiveFlyerOffers();
+  renderWantedList();
+  renderTodayDeals();
+  renderShoppingPlan();
+  renderFlyerManagement();
   drawCharts();
   saveState();
 }
@@ -319,6 +364,11 @@ function renderSelectors() {
   fillSelect(els.priceProduct, state.products, "商品を選択");
   fillSelect(els.priceStore, state.stores, "店舗を選択");
   fillSelect(els.chartProduct, state.products, "商品を選択");
+  const dealStoreFilter = document.getElementById("dealStoreFilter");
+  const currentDealStore = dealStoreFilter.value;
+  dealStoreFilter.innerHTML = '<option value="">すべての店舗</option>' + state.stores.map((store) =>
+    `<option value="${escapeHtml(store.id)}">${escapeHtml(store.name)}</option>`).join("");
+  if (state.stores.some((store) => store.id === currentDealStore)) dealStoreFilter.value = currentDealStore;
   renderProductNameOptions();
   renderStoreNameOptions();
 }
@@ -732,12 +782,23 @@ function saveQuickEntry(event) {
     date: document.getElementById("quickPriceDate").value,
     kind: document.getElementById("quickPriceKind").value,
     tax: document.getElementById("quickPriceTax").value,
+    taxRate: document.getElementById("quickPriceTaxRate").value,
     memo: document.getElementById("quickPriceMemo").value.trim()
   };
   state.prices.push(price);
   resetQuickForm();
   render();
   showSaveToast("価格を記録しました");
+}
+
+function applyStoreTaxDefault() {
+  const store = findStoreByName(document.getElementById("quickPriceStore").value);
+  if (store?.taxDisplayDefault) document.getElementById("quickPriceTax").value = store.taxDisplayDefault;
+}
+
+function applyStoreTaxDefaultForPrice() {
+  const store = findById(state.stores, document.getElementById("priceStore").value);
+  if (store?.taxDisplayDefault) document.getElementById("priceTax").value = store.taxDisplayDefault;
 }
 
 function upsertProductFromQuickForm(productName) {
@@ -755,7 +816,7 @@ function upsertProductFromQuickForm(productName) {
     id: existing?.id || uid(),
     name: productName,
     manufacturer: manufacturer || existing?.manufacturer || "",
-    category: PRODUCT_CATEGORIES.includes(categoryInput) ? categoryInput : categoryInput || "その他",
+    category: categoryInput,
     barcode: barcode || existing?.barcode || "",
     weightGrams,
     unitCount,
@@ -825,9 +886,7 @@ function updateQuickProductFields() {
     updateQuickCategoryTabs();
     return;
   }
-  if (categoryInput.dataset.userEdited !== "true") {
-    categoryInput.value = getSuggestedCategory(nameInput.value);
-  }
+  if (categoryInput.dataset.userEdited !== "true") categoryInput.value = "";
   updateQuickCategoryTabs();
 }
 
@@ -1159,7 +1218,7 @@ function applyOpenFoodFactsProduct(product) {
   const manufacturer = product.brands || "";
   const grams = extractGrams(product.quantity);
   const quantityInfo = extractQuantityInfo(product.quantity);
-  const category = getOpenFoodFactsCategory(product) || getSuggestedCategory(name);
+  const category = getOpenFoodFactsCategory(product);
   selectedProductMetadata = {
     productName: name,
     imageUrl: product.image_front_url || product.image_url || product.imageUrl || "",
@@ -1494,7 +1553,7 @@ function saveProduct(event) {
     id: document.getElementById("productId").value || uid(),
     name: document.getElementById("productName").value.trim(),
     manufacturer: document.getElementById("productManufacturer").value.trim(),
-    category: PRODUCT_CATEGORIES.includes(category) ? category : category || "その他",
+    category,
     barcode: document.getElementById("productBarcode").value.trim(),
     weightGrams: positiveNumberOrEmpty(document.getElementById("productWeightGrams").value),
     unitCount: positiveNumberOrEmpty(document.getElementById("productUnitCount").value),
@@ -1517,12 +1576,9 @@ function saveProduct(event) {
 }
 
 function suggestProductCategory() {
-  const nameInput = document.getElementById("productName");
   const categoryInput = document.getElementById("productCategory");
   if (categoryInput.dataset.userEdited === "true") return;
-  const suggested = getSuggestedCategory(nameInput.value);
-  categoryInput.value = suggested;
-  categoryInput.dataset.autoValue = suggested;
+  categoryInput.value = "";
 }
 
 function markProductCategoryEdited() {
@@ -1579,7 +1635,9 @@ function countOf(product) {
 
 function unitPriceLabels(price, product) {
   if (!product) return [];
-  const amount = Number(price?.amount ?? price);
+  const amount = price && typeof price === "object"
+    ? getTaxInclusiveAmount(price)
+    : Number(price);
   if (!amount) return [];
   const labels = [];
   const grams = gramsOf(product);
@@ -1620,6 +1678,7 @@ function saveStore(event) {
   const item = {
     id: document.getElementById("storeId").value || uid(),
     name: document.getElementById("storeName").value.trim(),
+    taxDisplayDefault: document.getElementById("storeTaxDefault").value,
     type: document.getElementById("storeType").value.trim(),
     area: document.getElementById("storeArea").value.trim(),
     address: document.getElementById("storeArea").value.trim() || existing?.address || "",
@@ -1647,6 +1706,7 @@ function savePrice(event) {
     date: document.getElementById("priceDate").value,
     kind: document.getElementById("priceKind").value,
     tax: document.getElementById("priceTax").value,
+    taxRate: document.getElementById("priceTaxRate").value,
     memo: document.getElementById("priceMemo").value.trim()
   };
   upsert(state.prices, item);
@@ -1752,6 +1812,7 @@ function renderStores() {
         <h3>${escapeHtml(item.name)}</h3>
         <div class="meta">
           <span class="pill">${escapeHtml(text(item.type))}</span>
+          ${item.taxDisplayDefault ? `<span class="pill blue">チラシ初期値: ${escapeHtml(item.taxDisplayDefault)}</span>` : ""}
           <span class="pill blue">${escapeHtml(text(item.address || item.area))}</span>
           ${item.source ? `<span class="pill">${escapeHtml(item.source)}</span>` : ""}
           ${item.useCount ? `<span class="pill orange">利用${item.useCount}回</span>` : ""}
@@ -1795,6 +1856,7 @@ function renderPriceCard(item) {
             <span class="pill blue">${escapeHtml(item.date)}</span>
             <span class="pill">${escapeHtml(item.kind)}</span>
             <span class="pill">${escapeHtml(item.tax)}</span>
+            ${item.tax === "税抜" ? `<span class="pill">税率 ${item.taxRate ? `${escapeHtml(item.taxRate)}%` : "未指定"}</span>` : ""}
           </div>
           <p class="memo">${escapeHtml(text(item.memo))}</p>
         </div>
@@ -1820,7 +1882,7 @@ function renderBestPrices() {
         </button>
         <div class="best-row-result">
           <span>${escapeHtml(bestStore?.name || "店舗不明")}</span>
-          <strong>${yen(best.amount)}</strong>
+          <strong>${yen(getTaxInclusiveAmount(best))}<small>税込比較</small></strong>
           <small>${escapeHtml(best.date || "")}</small>
         </div>
         ${group.hasDifferentAmounts ? '<p class="amount-warning">内容量が異なります</p>' : ""}
@@ -1840,12 +1902,12 @@ function buildBestPriceGroups() {
     const product = findById(state.products, price.productId);
     if (!product) return;
     const group = groups.get(getProductGroupKey(product));
-    if (group) group.records.push(price);
+    if (group && getTaxInclusiveAmount(price) !== null) group.records.push(price);
   });
   return [...groups.values()]
     .filter((group) => group.records.length)
     .map((group) => {
-      group.records.sort((a, b) => Number(a.amount) - Number(b.amount) || String(b.date).localeCompare(String(a.date)));
+      group.records.sort((a, b) => getTaxInclusiveAmount(a) - getTaxInclusiveAmount(b) || String(b.date).localeCompare(String(a.date)));
       group.displayName = group.products[0]?.name || "商品名未設定";
       const amounts = new Set(group.products.map(productAmountSignature).filter(Boolean));
       group.hasDifferentAmounts = amounts.size > 1;
@@ -1872,6 +1934,459 @@ function productAmountSignature(product) {
   const amount = product.contentAmount || product.weightGrams || product.unitCount || "";
   const unit = product.quantityUnit || (product.weightGrams ? "g" : product.unitCount ? "個" : "");
   return amount ? `${amount}:${unit}` : "";
+}
+
+function getTaxInclusiveAmount(price) {
+  return FlyerLogic.normalizeAmount(price);
+}
+
+function activeFlyerOffers() {
+  return ShoppingLogic.findActiveOffers(state.flyerOffers, state.products, state.stores, today());
+}
+
+function renderWantedList() {
+  const target = document.getElementById("wantedList");
+  if (!state.shoppingItems.length) return renderEmpty(target);
+  const offers = activeFlyerOffers();
+  target.innerHTML = state.shoppingItems.map((item) => {
+    const matches = offers.filter((offer) => ShoppingLogic.normalizeName(offer.product.name) === ShoppingLogic.normalizeName(item.name));
+    const cheapest = matches.sort((a, b) => a.comparisonAmount - b.comparisonAmount)[0];
+    const storeName = cheapest?.store.name || "販売中の価格なし";
+    return `<article class="card list-item wanted-item ${item.done ? "is-done" : ""}">
+      <div><h3>${escapeHtml(item.name)}</h3><p class="meta"><span class="pill">個数 ${Number(item.quantity) || 1}</span><span class="pill blue">${escapeHtml(storeName)}</span>${cheapest ? `<span class="pill orange">${yen(cheapest.comparisonAmount)}${cheapest.tax === "税込" ? "税込" : "税込目安"}</span>` : ""}</p></div>
+      <div class="item-actions"><button class="secondary tiny" data-wanted-action="toggle" data-item-id="${escapeHtml(item.id)}">${item.done ? "未購入に戻す" : "購入済み"}</button><button class="danger tiny" data-wanted-action="remove" data-item-id="${escapeHtml(item.id)}">リストから削除</button></div>
+    </article>`;
+  }).join("");
+}
+
+function addWantedItem(event) {
+  event.preventDefault();
+  const name = document.getElementById("wantedSearch").value.trim();
+  if (!name) return;
+  const quantity = Math.max(1, Number(document.getElementById("wantedQuantity").value) || 1);
+  addWantedNamed(name, quantity);
+  document.getElementById("wantedSearchResults").innerHTML = `<div class="empty">「${escapeHtml(name)}」を買いたいものリストへ追加しました。</div>`;
+  document.getElementById("wantedSearch").value = "";
+  render();
+}
+
+function addWantedNamed(name, quantity) {
+  const exact = state.shoppingItems.find((item) => ShoppingLogic.normalizeName(item.name) === ShoppingLogic.normalizeName(name) && !item.done);
+  if (exact) exact.quantity = Number(exact.quantity || 1) + quantity;
+  else state.shoppingItems.push({ id: uid(), name, quantity, done: false, addedAt: today() });
+}
+
+function renderWantedSearchResults() {
+  const target = document.getElementById("wantedSearchResults");
+  const query = ShoppingLogic.normalizeName(document.getElementById("wantedSearch").value);
+  if (!query) { target.innerHTML = ""; return; }
+  const products = state.products.filter((product) => ShoppingLogic.normalizeName(product.name).includes(query));
+  const flyerOffers = activeFlyerOffers().filter((offer) => ShoppingLogic.normalizeName(offer.product.name).includes(query));
+  const names = [...new Set([...products.map((product) => product.name), ...flyerOffers.map((offer) => offer.product.name)])].slice(0, 15);
+  if (!names.length) {
+    target.innerHTML = '<div class="empty">一致する登録商品や販売中チラシがありません。入力した商品名をリストに追加できます。</div>';
+    return;
+  }
+  target.innerHTML = names.map((name) => {
+    const product = products.find((entry) => ShoppingLogic.normalizeName(entry.name) === ShoppingLogic.normalizeName(name));
+    const historical = state.prices.filter((price) => price.productId === product?.id && getTaxInclusiveAmount(price) !== null).sort((a, b) => getTaxInclusiveAmount(a) - getTaxInclusiveAmount(b))[0];
+    const historicalStore = historical && findById(state.stores, historical.storeId);
+    const current = flyerOffers.filter((offer) => ShoppingLogic.normalizeName(offer.product.name) === ShoppingLogic.normalizeName(name)).sort((a, b) => a.comparisonAmount - b.comparisonAmount)[0];
+    const info = [current ? `特売 ${yen(current.comparisonAmount)} (${current.store.name})` : "販売中のチラシなし", historical ? `購入履歴最安 ${yen(getTaxInclusiveAmount(historical))} (${historicalStore?.name || "店舗不明"})` : "購入履歴なし"].join(" ・ ");
+    return `<article class="card search-result-row"><div><strong>${escapeHtml(name)}</strong><p>${escapeHtml(info)}</p></div><button type="button" class="secondary tiny" data-add-wanted="${escapeHtml(name)}">追加</button></article>`;
+  }).join("");
+}
+
+function handleWantedSearchClick(event) {
+  const button = event.target.closest("[data-add-wanted]");
+  if (!button) return;
+  addWantedNamed(button.dataset.addWanted, Math.max(1, Number(document.getElementById("wantedQuantity").value) || 1));
+  render();
+}
+
+function handleWantedListClick(event) {
+  const button = event.target.closest("[data-wanted-action]");
+  if (!button) return;
+  const item = state.shoppingItems.find((entry) => entry.id === button.dataset.itemId);
+  if (!item) return;
+  if (button.dataset.wantedAction === "toggle") item.done = !item.done;
+  if (button.dataset.wantedAction === "remove") state.shoppingItems = state.shoppingItems.filter((entry) => entry.id !== item.id);
+  render();
+}
+
+function renderTodayDeals() {
+  const target = document.getElementById("todayDealsList");
+  const query = ShoppingLogic.normalizeName(document.getElementById("dealSearch").value);
+  const storeId = document.getElementById("dealStoreFilter").value;
+  const offers = activeFlyerOffers().filter((offer) =>
+    (!query || ShoppingLogic.normalizeName(offer.product.name).includes(query))
+    && (!storeId || offer.storeId === storeId)
+  ).sort((a, b) => a.product.name.localeCompare(b.product.name, "ja") || a.comparisonAmount - b.comparisonAmount);
+  if (!offers.length) return renderEmpty(target);
+  target.innerHTML = offers.map((offer) => {
+    const unit = offer.product.quantityUnit || "";
+    const amount = offer.product.contentAmount;
+    const unitLabel = unit ? `${amount ? `${escapeHtml(amount)} ` : ""}${escapeHtml(unit)}あたり` : "単位未登録";
+    return `<article class="card comparison-row deal-row">
+    <div><h3>${escapeHtml(offer.product.name)}</h3><p>${escapeHtml(offer.store.name)} ・ ${escapeHtml(offer.itemSaleStart || offer.flyerStartsOn)}〜${escapeHtml(offer.itemSaleEnd || offer.flyerEndsOn)}</p><p>${escapeHtml(offer.sourceName || "チラシJSON")} ・ 原本表示: ${escapeHtml(offer.tax)}</p></div>
+    <strong class="comparison-price">${yen(offer.comparisonAmount)}<small class="deal-price-note">${offer.tax === "税込" ? "税込" : "税込目安"} ・ ${unitLabel}</small></strong>
+    <button type="button" class="secondary tiny" data-deal-add="${escapeHtml(offer.product.name)}">リストに追加</button>
+  </article>`;
+  }).join("");
+}
+
+function handleDealListClick(event) {
+  const button = event.target.closest("[data-deal-add]");
+  if (!button) return;
+  const name = button.dataset.dealAdd;
+  const existing = state.shoppingItems.find((item) => ShoppingLogic.normalizeName(item.name) === ShoppingLogic.normalizeName(name) && !item.done);
+  if (existing) existing.quantity = Number(existing.quantity || 1) + 1;
+  else state.shoppingItems.push({ id: uid(), name, quantity: 1, done: false, addedAt: today() });
+  render();
+}
+
+function renderShoppingPlan() {
+  const mode = document.getElementById("planMode").value || state.planMode || "balanced";
+  state.planMode = mode;
+  const plan = ShoppingLogic.planForItems(state.shoppingItems, activeFlyerOffers(), mode);
+  const summary = document.getElementById("shoppingPlanSummary");
+  const status = document.getElementById("shoppingPlanStatus");
+  status.textContent = "";
+  const modeName = { balanced: "バランス重視", fewStores: "移動の少なさ重視", savings: "節約重視" }[mode];
+  const activeItemCount = state.shoppingItems.filter((item) => !item.done).length;
+  summary.innerHTML = `<strong>${modeName}:</strong> ${activeItemCount}商品 ・ ${plan.stores.length}店舗 ・ 合計 ${yen(plan.total)}税込目安 ・ ${plan.unpriced.length}件は価格情報なし`;
+  const target = document.getElementById("storeShoppingLists");
+  if (!activeItemCount) {
+    target.innerHTML = '<div class="empty">買いたいものを追加すると、店舗ごとのプランを作成します。</div>';
+    return;
+  }
+  const storeCards = plan.stores.map((group) => `<article class="card store-plan-card"><h3>${escapeHtml(group.store.name)}</h3><ul>${group.items.map((item) => renderShoppingPlanItem(item)).join("")}</ul><p class="plan-total">店舗小計 ${yen(group.total)}税込目安</p></article>`).join("");
+  const unpricedCard = plan.unpriced.length
+    ? `<article class="card store-plan-card unpriced-plan-card"><h3>価格未確認</h3><ul>${plan.unpriced.map((item) => renderShoppingPlanItem(item)).join("")}</ul><p class="plan-total">販売中のチラシ価格がないため、合計には含めていません。</p></article>`
+    : "";
+  target.innerHTML = `${storeCards}${unpricedCard}`;
+}
+
+function renderShoppingPlanItem(item) {
+  const quantity = ShoppingLogic.normalizeQuantity(item.quantity);
+  const offer = item.offer;
+  let priceDetails = "価格情報なし";
+  if (offer) {
+    const product = offer.product;
+    const unit = String(product.quantityUnit || offer.quantityUnit || "").trim();
+    const contentAmount = Number(product.contentAmount || offer.contentAmount);
+    const totalAmount = Number.isFinite(contentAmount) && contentAmount > 0 ? contentAmount * quantity : null;
+    const totalAmountLabel = unit
+      ? `${totalAmount === null ? quantity : totalAmount.toLocaleString("ja-JP")}${escapeHtml(unit)}`
+      : `数量${quantity}`;
+    const totalPrice = Number(offer.comparisonAmount) * quantity;
+    const unitPrice = unit ? `${yen(offer.comparisonAmount)}/${contentAmount > 0 ? Number(contentAmount).toLocaleString("ja-JP") : ""}${escapeHtml(unit)}` : "";
+    const isWeight = /^(g|kg|グラム|キログラム)$/i.test(unit);
+    const estimate = `${totalAmountLabel}${isWeight ? "相当" : ""}・${yen(totalPrice)}目安`;
+    const variableWeightNote = isWeight ? "実際の購入重量により金額が変わります" : (offer.tax === "税込" ? "税込" : "税込目安");
+    priceDetails = `<span class="plan-item-price-unit">${unitPrice}</span><strong class="plan-item-estimate">${estimate}<small>${variableWeightNote}</small></strong>`;
+  }
+  const label = escapeHtml(item.name);
+  const id = escapeHtml(item.id);
+  return `<li class="plan-item-row"><div class="plan-item-info"><span class="plan-item-name">${label}</span><div class="plan-item-pricing">${priceDetails}</div></div><div class="plan-item-controls" aria-label="${label}の数量と削除"><button type="button" class="secondary tiny quantity-button" data-plan-action="decrease" data-item-id="${id}" aria-label="${label}の数量を減らす">−</button><output class="plan-item-quantity" aria-label="数量">${quantity}</output><button type="button" class="secondary tiny quantity-button" data-plan-action="increase" data-item-id="${id}" aria-label="${label}の数量を増やす">＋</button><button type="button" class="danger tiny plan-remove-button" data-plan-action="remove" data-item-id="${id}">削除</button></div></li>`;
+}
+
+function saveShoppingItemsAndRefreshPlan() {
+  // 数量操作では価格履歴やチラシの期限整理を実行せず、既存形式のまま保存する。
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  renderShoppingPlan();
+}
+
+function handleShoppingPlanClick(event) {
+  const button = event.target.closest("[data-plan-action]");
+  if (!button) return;
+  const item = state.shoppingItems.find((entry) => entry.id === button.dataset.itemId);
+  if (!item || item.done) return;
+  const quantity = ShoppingLogic.normalizeQuantity(item.quantity);
+  if (button.dataset.planAction === "decrease" && quantity === 1) {
+    document.getElementById("shoppingPlanStatus").textContent = "数量は1以上です。商品を外す場合は「削除」を押してください。";
+    return;
+  }
+  if (button.dataset.planAction === "increase") item.quantity = quantity + 1;
+  else if (button.dataset.planAction === "decrease") item.quantity = quantity - 1;
+  else if (button.dataset.planAction === "remove") {
+    state.shoppingItems = state.shoppingItems.filter((entry) => entry.id !== item.id);
+    saveShoppingItemsAndRefreshPlan();
+    document.getElementById("shoppingPlanStatus").textContent = "商品を買い物リストから削除しました。購入履歴と商品情報は変更していません。";
+    return;
+  } else return;
+  saveShoppingItemsAndRefreshPlan();
+  document.getElementById("shoppingPlanStatus").textContent = `「${item.name}」の数量を${item.quantity}に更新しました。`;
+}
+
+function renderActiveFlyerOffers() {
+  const groups = FlyerLogic.groupActiveFlyerOffers(state.flyerOffers, today());
+  if (!groups.length) {
+    els.activeFlyerList.innerHTML = '<div class="empty">現在有効なチラシ価格はありません。</div>';
+    return;
+  }
+  els.activeFlyerList.innerHTML = groups.map(({ productId, offers }) => {
+    const product = findById(state.products, productId);
+    return `<article class="card flyer-product-group">
+      <h3>${escapeHtml(product?.name || "商品名不明")}</h3>
+      <div class="comparison-list">${offers.map((offer, index) => {
+        const store = findById(state.stores, offer.storeId);
+        return `<div class="comparison-row">
+          <span class="comparison-rank">${index + 1}</span>
+          <div><strong>${escapeHtml(store?.name || "店舗不明")}</strong><p>${escapeHtml(offer.flyerStartsOn)}〜${escapeHtml(offer.flyerEndsOn)}</p></div>
+          <strong class="comparison-price">${yen(offer.comparisonAmount)}<small>${offer.tax === "税込" ? "税込" : "税込目安"}</small></strong>
+        </div>`;
+      }).join("")}</div>
+    </article>`;
+  }).join("");
+}
+
+function renderFlyerManagement() {
+  const target = document.getElementById("flyerManagementList");
+  const records = new Map();
+  state.flyerOffers.forEach((offer) => {
+    if (!records.has(offer.flyerId)) records.set(offer.flyerId, { flyerId: offer.flyerId, storeId: offer.storeId, sourceHash: offer.sourceHash, endDate: offer.flyerEndsOn, count: 0 });
+    records.get(offer.flyerId).count += 1;
+  });
+  if (!records.size) return renderEmpty(target);
+  target.innerHTML = [...records.values()].map((entry) => {
+    const store = findById(state.stores, entry.storeId);
+    const source = state.flyerSources.find((item) => item.hash === entry.sourceHash);
+    return `<article class="card list-item flyer-management-row"><div><strong>${escapeHtml(store?.name || "店舗不明")}</strong><p>${escapeHtml(entry.endDate)}まで / ${entry.count}商品 / ${escapeHtml(source?.fileName || "原本情報なし")}</p></div><button type="button" class="danger tiny" data-delete-flyer="${escapeHtml(entry.flyerId)}">このチラシを削除</button></article>`;
+  }).join("");
+}
+
+function handleFlyerManagementClick(event) {
+  const button = event.target.closest("[data-delete-flyer]");
+  if (!button) return;
+  const flyerId = button.dataset.deleteFlyer;
+  if (!confirm("このチラシの価格情報を削除します。購入履歴・商品・店舗情報は残ります。よろしいですか？")) return;
+  const removed = state.flyerOffers.filter((offer) => offer.flyerId === flyerId);
+  state.flyerOffers = state.flyerOffers.filter((offer) => offer.flyerId !== flyerId);
+  const hashes = new Set(removed.map((offer) => offer.sourceHash).filter(Boolean));
+  hashes.forEach((hash) => {
+    if (state.flyerOffers.some((offer) => offer.sourceHash === hash)) return;
+    state.flyerSources = state.flyerSources.filter((source) => source.hash !== hash);
+    FlyerStorage.remove(hash).catch(() => {});
+    if (approvedFlyerSourceHash === hash) approvedFlyerSourceHash = "";
+    if (state.activeFlyerSourceHash === hash) state.activeFlyerSourceHash = "";
+  });
+  render();
+}
+
+function resetFlyerApproval() {
+  approvedFlyerSourceHash = "";
+  document.getElementById("flyerPeriodConfirmed").checked = false;
+  document.getElementById("flyerApprovalStatus").textContent = "ファイルを選び直したため、販売期間の承認が必要です。";
+  document.getElementById("copyFlyerPrompt").disabled = true;
+}
+
+function openFlyerUrlFresh() {
+  const input = document.getElementById("flyerSourceUrl");
+  const status = document.getElementById("flyerApprovalStatus");
+  try {
+    const url = new URL(input.value.trim());
+    if (!["http:", "https:"].includes(url.protocol)) throw new Error("http/https以外のURLは開けません。");
+    url.searchParams.set("_flyer_refresh", String(Date.now()));
+    const link = document.createElement("a");
+    link.href = url.toString();
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.click();
+    status.textContent = "更新用パラメータ付きURLを開く操作をしました。配信元が無視する場合もあるため、取得した原本の日付を確認してください。";
+  } catch (error) {
+    status.textContent = error.message || "有効なhttp/https URLを入力してください。";
+  }
+}
+
+async function hashFlyerFile(file) {
+  if (!crypto.subtle) throw new Error("SHA-256確認にはlocalhostまたはHTTPSが必要です。");
+  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function approveFlyerSource() {
+  const file = document.getElementById("flyerOriginalFile").files[0];
+  const status = document.getElementById("flyerApprovalStatus");
+  const storeName = document.getElementById("flyerStoreName").value.trim();
+  const startsOn = document.getElementById("flyerStartsOn").value;
+  const endsOn = document.getElementById("flyerEndsOn").value;
+  const taxDisplay = document.getElementById("flyerTaxDefault").value;
+  const sourceUrl = document.getElementById("flyerSourceUrl").value.trim();
+  if (!file || !storeName || !FlyerLogic.isRealDate(startsOn) || !FlyerLogic.isRealDate(endsOn)) {
+    status.textContent = "原本ファイル、店舗名、販売開始日、販売終了日を入力してください。";
+    return;
+  }
+  if (!document.getElementById("flyerPeriodConfirmed").checked) {
+    status.textContent = "原本に記載された販売期間を目視確認し、チェックしてください。";
+    return;
+  }
+  if (!FlyerLogic.isFlyerCurrent({ startsOn, endsOn }, today())) {
+    status.textContent = "このチラシは今日が販売期間内ではありません。商品抽出・登録を停止しました。最新の原本を用意してください。";
+    return;
+  }
+  if (!["税込", "税抜"].includes(taxDisplay)) {
+    status.textContent = "原本の価格表示が税込か税抜かを確認してください。";
+    return;
+  }
+  try {
+    const hash = await hashFlyerFile(file);
+    const source = { id: hash, hash, fileName: file.name, storeName, startsOn, endsOn, taxDisplay, sourceUrl, retrievedAt: new Date().toISOString() };
+    await FlyerStorage.save(hash, file, source);
+    upsert(state.flyerSources, source);
+    approvedFlyerSourceHash = hash;
+    state.activeFlyerSourceHash = hash;
+    saveState();
+    await showFlyerOriginal(file);
+    status.textContent = `${storeName} / ${startsOn}〜${endsOn} を承認しました。SHA-256 ${hash.slice(0, 16)}… 同じ原本をChatGPTに添付してください。`;
+    document.getElementById("copyFlyerPrompt").disabled = false;
+  } catch (error) {
+    status.textContent = error.message || "チラシ原本を安全に保存できませんでした。";
+  }
+}
+
+async function showFlyerOriginal(file) {
+  if (flyerOriginalObjectUrl) URL.revokeObjectURL(flyerOriginalObjectUrl);
+  flyerOriginalObjectUrl = URL.createObjectURL(file);
+  const link = document.getElementById("openFlyerOriginal");
+  link.href = flyerOriginalObjectUrl;
+  link.textContent = `確認した原本を開く (${file.name})`;
+  link.hidden = false;
+}
+
+async function restoreFlyerOriginalLink() {
+  const source = state.flyerSources.find((entry) => entry.hash === state.activeFlyerSourceHash);
+  if (!source) return;
+  try {
+    const stored = await FlyerStorage.get(source.hash);
+    if (stored?.file && await hashFlyerFile(stored.file) === source.hash) {
+      await showFlyerOriginal(stored.file);
+      if (FlyerLogic.isFlyerCurrent({ startsOn: source.startsOn, endsOn: source.endsOn }, today())) approvedFlyerSourceHash = source.hash;
+    } else throw new Error("保存された原本のハッシュが一致しません。");
+  } catch {
+    document.getElementById("flyerApprovalStatus").textContent = "原本ファイルを開けません。もう一度チラシPDF・画像を選択してください。";
+  }
+}
+
+async function copyFlyerExtractionPrompt() {
+  const source = state.flyerSources.find((entry) => entry.hash === approvedFlyerSourceHash);
+  if (!source || !FlyerLogic.isFlyerCurrent({ startsOn: source.startsOn, endsOn: source.endsOn }, today())) return;
+  const prompt = `添付したチラシ原本だけを読み取り、JSONを作成してください。URLのHTMLや別のチラシは参照しないでください。\n店舗: ${source.storeName}\n販売期間: ${source.startsOn}〜${source.endsOn}\n原本SHA-256: ${source.hash}\n取得元URL: ${source.sourceUrl || "（ファイルから取得）"}\n価格表示: ${source.taxDisplay}\n\n不明な商品名・価格・単位・税区分は推測せず、その商品をitemsに確定登録せず、確認が必要な情報として回答してください。商品個別の販売期間があればitemSaleStart/itemSaleEndに記録してください。原本の税込価格を優先し、税抜価格の場合のみ原本に明示された税率をtaxRateに入れてください。商品ごとに名称、価格、税区分、数量・単位を目視で照合し、reviewStatusはすべて確認済みの商品だけconfirmedにしてください。JSON以外の文章を付けず、次の形式で返してください。\n{\n  "schemaVersion": 1,\n  "flyer": {"id": "${source.hash.slice(0, 16)}", "storeName": "${source.storeName}", "startsOn": "${source.startsOn}", "endsOn": "${source.endsOn}", "sourceName": "${source.fileName}", "sourceHash": "${source.hash}"},\n  "items": [{"productName": "原本で読めた商品名", "amount": 0, "tax": "税込または税抜", "taxRate": null, "quantity": 1, "quantityUnit": "原本で読めた単位", "itemSaleStart": "${source.startsOn}", "itemSaleEnd": "${source.endsOn}", "reviewStatus": "confirmed", "sourcePage": 1, "memo": ""}]\n}`;
+  try {
+    await navigator.clipboard.writeText(prompt);
+    document.getElementById("flyerApprovalStatus").textContent = "抽出依頼文をコピーしました。承認した同じPDF・画像をChatGPTに添付してください。";
+  } catch {
+    document.getElementById("flyerApprovalStatus").textContent = prompt;
+  }
+}
+
+function exportJsonBackup() {
+  const backup = { backupSchemaVersion: 1, exportedAt: new Date().toISOString(), ...state };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `shopping-price-tracker-backup-${today()}.json`;
+  link.click();
+  URL.revokeObjectURL(url);
+  document.getElementById("backupStatus").textContent = "JSONバックアップを書き出しました。";
+}
+
+function importJsonBackup() {
+  const file = document.getElementById("backupFile").files[0];
+  const status = document.getElementById("backupStatus");
+  if (!file) { status.textContent = "復元するJSONファイルを選択してください。"; return; }
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const data = JSON.parse(String(reader.result));
+      if (data.backupSchemaVersion !== 1 || !["products", "stores", "prices", "flyerOffers"].every((key) => Array.isArray(data[key]))) {
+        status.textContent = "このJSONは対応するバックアップ形式ではありません。";
+        return;
+      }
+      ["products", "stores", "prices", "flyerOffers", "shoppingItems", "flyerSources"].forEach((key) => {
+        if (!Array.isArray(data[key])) return;
+        data[key].forEach((item) => {
+          if (!item || !item.id && !item.hash) return;
+          const id = item.id || item.hash;
+          const target = state[key];
+          const current = target.findIndex((entry) => (entry.id || entry.hash) === id);
+          if (current >= 0) target[current] = { ...target[current], ...item };
+          else target.push(item);
+        });
+      });
+      if (["balanced", "fewStores", "savings"].includes(data.planMode)) state.planMode = data.planMode;
+      document.getElementById("planMode").value = state.planMode;
+      saveState();
+      render();
+      status.textContent = "復元しました。既存データは保持し、同じIDの項目だけを更新しました。";
+    } catch {
+      status.textContent = "JSONを読み取れません。バックアップ形式を確認してください。";
+    }
+  };
+  reader.readAsText(file);
+}
+
+function importFlyerJson() {
+  const file = document.getElementById("flyerJsonFile").files[0];
+  const status = document.getElementById("flyerImportStatus");
+  if (!file) {
+    status.textContent = "JSONファイルを選択してください。";
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const payload = JSON.parse(String(reader.result));
+      const validation = FlyerLogic.validateFlyerImport(payload, today());
+      if (!validation.ok) {
+        status.textContent = validation.reason;
+        return;
+      }
+      const source = state.flyerSources.find((entry) => entry.hash === payload.flyer.sourceHash);
+      if (!source || source.hash !== approvedFlyerSourceHash || source.storeName !== payload.flyer.storeName
+          || source.startsOn !== payload.flyer.startsOn || source.endsOn !== payload.flyer.endsOn) {
+        status.textContent = "商品情報は登録しません。先に同じ原本PDF・画像の販売期間を確認・承認し、抽出依頼文のsourceHashをJSONに含めてください。";
+        return;
+      }
+      const flyerId = String(validation.flyer.id || `${validation.flyer.storeName}-${validation.flyer.startsOn}-${validation.flyer.endsOn}`);
+      const storeName = String(validation.flyer.storeName).trim();
+      let store = state.stores.find((item) => item.name.trim() === storeName);
+      if (!store) {
+        store = { id: uid(), name: storeName, type: "", area: "", address: "", latitude: "", longitude: "", externalId: "", source: "チラシJSON", lastUsedAt: "", useCount: 0, taxDisplayDefault: source.taxDisplay, memo: "" };
+        state.stores.push(store);
+      } else if (!store.taxDisplayDefault) {
+        store.taxDisplayDefault = source.taxDisplay;
+      }
+      validation.items.forEach((item, index) => {
+        const name = item.productName;
+        let product = state.products.find((entry) => entry.name.trim() === name);
+        if (!product) {
+          product = migrateProduct({ id: uid(), name, manufacturer: item.manufacturer || "", category: item.category || "", barcode: item.barcode || "", weightGrams: item.weightGrams || "", unitCount: item.unitCount || "", contentAmount: item.contentAmount || "", quantityUnit: item.quantityUnit || "", memo: item.memo || "" });
+          state.products.push(product);
+        }
+        const offer = {
+          id: `${flyerId}-${index}`, flyerId,
+          productId: product.id, storeId: store.id,
+          amount: Number(item.amount), tax: item.tax, taxRate: item.tax === "税抜" ? Number(item.taxRate) : "",
+          comparisonAmount: item.comparisonAmount,
+          contentAmount: item.contentAmount || item.weightGrams || item.unitCount || "",
+          quantityUnit: item.quantityUnit || item.unit || item.sizeText || "",
+          flyerStartsOn: validation.flyer.startsOn, flyerEndsOn: validation.flyer.endsOn,
+          itemSaleStart: item.itemSaleStart || validation.flyer.startsOn,
+          itemSaleEnd: item.itemSaleEnd || validation.flyer.endsOn,
+          sourceHash: source.hash, sourcePage: item.sourcePage || "",
+          reviewStatus: item.reviewStatus, sourceName: String(validation.flyer.sourceName || file.name), memo: String(item.memo || "")
+        };
+        upsert(state.flyerOffers, offer);
+      });
+      document.getElementById("flyerJsonFile").value = "";
+      render();
+      status.textContent = `${validation.items.length}件のチラシ価格を取り込みました。購入履歴は変更していません。`;
+    } catch (error) {
+      status.textContent = error instanceof SyntaxError ? "JSONを読み取れません。形式を確認してください。" : "取り込みに失敗しました。入力データを確認してください。";
+    }
+  };
+  reader.readAsText(file);
 }
 
 function openPriceComparison(index) {
@@ -1905,7 +2420,7 @@ function openPriceComparison(index) {
           <strong>${escapeHtml(store?.name || "店舗不明")}</strong>
           <p>${escapeHtml([price.date, amounts, units].filter(Boolean).join(" ・ "))}</p>
         </div>
-        <strong class="comparison-price">${yen(price.amount)}</strong>
+        <strong class="comparison-price">${yen(getTaxInclusiveAmount(price))}<small>税込比較</small></strong>
       </article>
     `;
   }).join("");
@@ -1965,6 +2480,7 @@ function editStore(id) {
   document.getElementById("storeId").value = item.id;
   document.getElementById("storeName").value = item.name;
   document.getElementById("storeType").value = item.type;
+  document.getElementById("storeTaxDefault").value = item.taxDisplayDefault || "";
   document.getElementById("storeArea").value = item.address || item.area;
   document.getElementById("storeMemo").value = item.memo;
   showTab("stores");
@@ -1981,6 +2497,7 @@ function editPrice(id) {
   document.getElementById("priceDate").value = item.date;
   document.getElementById("priceKind").value = item.kind;
   document.getElementById("priceTax").value = item.tax;
+  document.getElementById("priceTaxRate").value = item.taxRate || "";
   document.getElementById("priceMemo").value = item.memo;
   showTab("prices");
   window.scrollTo({ top: 0, behavior: "smooth" });
@@ -2011,6 +2528,8 @@ function drawCharts() {
   if (productId && els.chartProduct.value !== productId) els.chartProduct.value = productId;
   const records = state.prices
     .filter((price) => price.productId === productId)
+    .filter((price) => getTaxInclusiveAmount(price) !== null)
+    .map((price) => ({ ...price, amount: getTaxInclusiveAmount(price) }))
     .sort((a, b) => a.date.localeCompare(b.date));
   drawTrendChart(records);
   drawStoreChart(records);
@@ -2140,7 +2659,7 @@ function csvHeaders(type) {
   return {
     products: ["id", "name", "manufacturer", "category", "barcode", "weightGrams", "unitCount", "contentAmount", "quantityUnit", "imageUrl", "source", "sourceId", "updatedAt", "size", "memo"],
     stores: ["id", "name", "type", "area", "address", "latitude", "longitude", "externalId", "source", "lastUsedAt", "useCount", "memo"],
-    prices: ["id", "productId", "storeId", "amount", "date", "kind", "tax", "memo"]
+    prices: ["id", "productId", "storeId", "amount", "date", "kind", "tax", "taxRate", "memo"]
   }[type];
 }
 
@@ -2218,5 +2737,11 @@ function clearAllData() {
   state.products = [];
   state.stores = [];
   state.prices = [];
+  state.flyerOffers = [];
+  state.shoppingItems = [];
+  state.flyerSources.forEach((source) => FlyerStorage.remove(source.hash).catch(() => {}));
+  state.flyerSources = [];
+  approvedFlyerSourceHash = "";
+  state.activeFlyerSourceHash = "";
   render();
 }

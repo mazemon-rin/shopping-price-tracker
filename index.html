@@ -3,21 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>買い物価格記録</title>
+  <title>スーパー価格比較アプリ Ver.2</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="app-header">
     <p class="eyebrow">Shopping Price Tracker</p>
-    <h1>買い物価格記録</h1>
-    <p class="lead">商品・店舗・価格をすばやく記録</p>
+    <h1>スーパー価格比較アプリ</h1>
+    <p class="lead">欲しいものと今日の特売を比べて買い物計画</p>
   </header>
 
   <nav class="tabs" aria-label="画面切り替え">
     <button class="tab-button active" data-tab="home"><span class="tab-icon" aria-hidden="true">⌂</span><span>ホーム</span></button>
-    <button class="tab-button" data-tab="quick"><span class="tab-icon" aria-hidden="true">＋</span><span>登録</span></button>
-    <button class="tab-button" data-tab="dashboard"><span class="tab-icon" aria-hidden="true">↘</span><span>最安値</span></button>
-    <button class="tab-button" data-tab="products"><span class="tab-icon" aria-hidden="true">□</span><span>商品</span></button>
+    <button class="tab-button" data-tab="wanted"><span class="tab-icon" aria-hidden="true">⌕</span><span>欲しいもの</span></button>
+    <button class="tab-button" data-tab="todayDeals"><span class="tab-icon" aria-hidden="true">★</span><span>今日の特売</span></button>
+    <button class="tab-button" data-tab="shoppingPlan"><span class="tab-icon" aria-hidden="true">✓</span><span>買い物プラン</span></button>
     <button class="tab-button" data-tab="more"><span class="tab-icon" aria-hidden="true">•••</span><span>その他</span></button>
   </nav>
 
@@ -34,6 +34,38 @@
         <button type="button" onclick="showTab('prices')"><strong id="countPrices">0</strong><span>価格履歴</span></button>
       </div>
       <button type="button" class="primary home-quick-action" onclick="showTab('quick')">買った商品を記録する</button>
+      <div class="home-shortcuts">
+        <button type="button" class="secondary" onclick="showTab('wanted')">買いたい商品を探す</button>
+        <button type="button" class="secondary" onclick="showTab('todayDeals')">今日の特売を見る</button>
+        <button type="button" class="secondary" onclick="showTab('shoppingPlan')">買い物プランを作る</button>
+      </div>
+    </section>
+
+    <section id="wanted" class="tab-panel">
+      <div class="section-heading"><p class="section-kicker">買いたいもの</p><h2>商品を探してリストに追加</h2><p>商品名の文字一致で、購入履歴と販売中チラシの税込価格を探します。</p></div>
+      <form id="wantedSearchForm" class="card wanted-search-form">
+        <label class="full">商品名<input id="wantedSearch" autocomplete="off" placeholder="例: 牛乳、豚バラ" required></label>
+        <label>個数<input id="wantedQuantity" type="number" min="1" step="1" value="1"></label>
+        <button class="primary" type="submit">検索してリストへ追加</button>
+      </form>
+      <div id="wantedSearchResults" class="list-stack" aria-live="polite"></div>
+      <div class="section-heading"><h2>買いたいものリスト</h2><p>買い物が終わった商品はチェックできます。</p></div>
+      <div id="wantedList" class="list-stack"></div>
+    </section>
+
+    <section id="todayDeals" class="tab-panel">
+      <div class="section-heading"><p class="section-kicker">販売期間内</p><h2>今日の特売</h2><p>今日が販売期間に含まれるチラシ価格だけを税込基準で表示します。税抜換算は「税込目安」と表示します。</p></div>
+      <div class="card controls"><label>商品を絞り込む<input id="dealSearch" placeholder="商品名を入力"></label><label>店舗<select id="dealStoreFilter"><option value="">すべての店舗</option></select></label></div>
+      <div id="todayDealsList" class="best-price-list"></div>
+    </section>
+
+    <section id="shoppingPlan" class="tab-panel">
+      <div class="section-heading"><p class="section-kicker">買い物プラン</p><h2>店舗ごとの買い物リスト</h2><p>税込価格と販売中チラシをもとに、簡易プランを作成します。</p></div>
+      <div class="card controls"><label>プランの優先方法<select id="planMode"><option value="balanced">バランス重視</option><option value="fewStores">移動の少なさ重視</option><option value="savings">節約重視</option></select></label><button id="buildPlan" class="primary" type="button">プランを更新</button></div>
+      <div id="shoppingPlanSummary" class="plan-summary" aria-live="polite"></div>
+      <p id="shoppingPlanStatus" class="hint" role="status" aria-live="polite"></p>
+      <div id="storeShoppingLists" class="store-shopping-lists"></div>
+      <p class="hint">距離や交通手段は計算せず、店舗数とチラシ価格による簡易提案です。価格が確認できない商品は合計に含めません。</p>
     </section>
 
     <section id="quick" class="tab-panel">
@@ -119,6 +151,7 @@
             <label>日付<input id="quickPriceDate" type="date" required></label>
             <label>価格種別<select id="quickPriceKind"><option>通常価格</option><option>セール価格</option></select></label>
             <label>税区分<select id="quickPriceTax"><option>税込</option><option>税抜</option></select></label>
+            <label>税抜の税率<input id="quickPriceTaxRate" type="number" min="0" max="100" step="0.1" placeholder="例: 8"></label>
           </div>
         </details>
         <div class="form-actions">
@@ -138,6 +171,8 @@
         <p>商品ごとの最安店舗と最安価格を表示します。商品名を押すと店舗別に比較できます。</p>
       </div>
       <div id="bestPriceList" class="best-price-list"></div>
+      <div class="section-heading flyer-heading"><h2>販売中のチラシ価格</h2><p>有効期間内のチラシ価格を税込価格で表示します。</p></div>
+      <div id="activeFlyerList" class="best-price-list"></div>
     </section>
 
     <section id="products" class="tab-panel">
@@ -186,6 +221,7 @@
         <label>店舗名<input id="storeName" required placeholder="例: 〇〇スーパー"></label>
         <label>店舗種別<input id="storeType" placeholder="例: スーパー"></label>
         <label>エリア<input id="storeArea" placeholder="例: 駅前 / 自宅近く"></label>
+        <label>チラシ価格表示の初期値<select id="storeTaxDefault"><option value="">未設定</option><option value="税込">税込</option><option value="税抜">税抜</option></select></label>
         <label class="full">メモ<textarea id="storeMemo" rows="3" placeholder="例: 火曜市が安い、駐車場ありなど"></textarea></label>
         <div class="form-actions">
           <button type="submit" class="primary">店舗を保存</button>
@@ -208,6 +244,7 @@
         <label>日付<input id="priceDate" type="date" required></label>
         <label>価格種別<select id="priceKind"><option>通常価格</option><option>セール価格</option></select></label>
         <label>税区分<select id="priceTax"><option>税込</option><option>税抜</option></select></label>
+        <label>税抜の税率<input id="priceTaxRate" type="number" min="0" max="100" step="0.1" placeholder="例: 8"></label>
         <label class="full">メモ<textarea id="priceMemo" rows="3" placeholder="例: ポイント還元、数量限定など"></textarea></label>
         <div class="form-actions">
           <button type="submit" class="primary">価格を保存</button>
@@ -259,6 +296,44 @@
         </div>
         <p class="hint">同じIDのデータは上書きされます。IDがない行は新規登録されます。</p>
       </div>
+      <div class="card data-card">
+        <h3>JSONバックアップと復元</h3>
+        <p>購入履歴を含むアプリデータをまとめて保存します。復元時は同じIDだけを更新し、別IDのデータを残します。</p>
+        <div class="button-row"><button class="secondary" id="exportBackup" type="button">JSONを書き出す</button><label>JSONファイル<input id="backupFile" type="file" accept=".json,application/json"></label><button class="primary" id="importBackup" type="button">JSONを復元</button></div>
+        <p id="backupStatus" class="hint" role="status" aria-live="polite"></p>
+      </div>
+      <div class="card data-card">
+        <h3>チラシ情報を手動で削除</h3>
+        <p>選んだチラシ価格と、ほかから参照されていない原本だけを削除します。購入履歴・商品・店舗は残ります。</p>
+        <div id="flyerManagementList" class="list-stack"></div>
+      </div>
+      <div class="card data-card">
+        <h3>チラシ原本と販売期間を先に確認</h3>
+        <p>URLだけでHTMLからAIがチラシを解析する機能ではありません。原本PDF・画像を確認して期間を承認し、同じファイルをChatGPTへ添付してJSONを作成してください。</p>
+        <label>チラシURL（任意）<input id="flyerSourceUrl" type="url" placeholder="https://..."></label>
+        <button id="openFlyerUrlFresh" class="secondary" type="button">URLを更新パラメータ付きで開く</button>
+        <p class="hint">配信元が更新パラメータを無視することがあります。開いたURLだけを信用せず、取得したPDF・画像の日付とSHA-256を確認します。</p>
+        <label>チラシPDF・画像<input id="flyerOriginalFile" type="file" accept="application/pdf,image/*"></label>
+        <div class="form-grid">
+          <label>店舗名<input id="flyerStoreName" placeholder="例: ルミエール"></label>
+          <label>販売開始日<input id="flyerStartsOn" type="date"></label>
+          <label>販売終了日<input id="flyerEndsOn" type="date"></label>
+          <label>原本の価格表示<select id="flyerTaxDefault"><option value="unknown">原本で確認する</option><option value="税込">税込</option><option value="税抜">税抜</option></select></label>
+        </div>
+        <label class="checkbox-label"><input id="flyerPeriodConfirmed" type="checkbox">このPDF・画像に表示された販売開始日と終了日を目視で確認しました。</label>
+        <button id="approveFlyer" class="primary" type="button">販売期間を確認して承認</button>
+        <p id="flyerApprovalStatus" class="hint" role="status" aria-live="polite"></p>
+        <a id="openFlyerOriginal" hidden target="_blank" rel="noopener">確認したチラシ原本を開く</a>
+        <button id="copyFlyerPrompt" class="secondary" type="button" disabled>ChatGPT用の抽出依頼文をコピー</button>
+      </div>
+      <div class="card data-card">
+        <h3>ChatGPTのチラシ情報を取り込む</h3>
+        <p>承認した販売期間内のチラシに限り、ChatGPTで作成したJSONを取り込みます。HTMLだけからAI解析はしません。不明な商品情報は推測で補いません。</p>
+        <label>チラシJSONファイル<input id="flyerJsonFile" type="file" accept=".json,application/json"></label>
+        <button class="primary" id="importFlyerJson" type="button">JSONを確認して取り込む</button>
+        <p id="flyerImportStatus" class="hint" role="status" aria-live="polite"></p>
+        <p class="hint">チラシ価格は販売終了後の14日間を過ぎると比較用データから整理します。購入履歴は削除しません。</p>
+      </div>
       <div class="card danger-card">
         <h3>すべてのデータを削除</h3>
         <p>端末内のlocalStorageに保存された、このアプリのデータだけを削除します。</p>
@@ -279,6 +354,9 @@
       </div>
       <div class="more-menu">
         <button type="button" onclick="showTab('stores')"><span aria-hidden="true">⌖</span><strong>店舗</strong><small>店舗情報を登録・編集</small></button>
+        <button type="button" onclick="showTab('quick')"><span aria-hidden="true">＋</span><strong>価格を記録</strong><small>購入した価格を登録</small></button>
+        <button type="button" onclick="showTab('dashboard')"><span aria-hidden="true">↘</span><strong>最安値</strong><small>購入履歴の税込比較</small></button>
+        <button type="button" onclick="showTab('products')"><span aria-hidden="true">□</span><strong>商品</strong><small>商品情報を編集</small></button>
         <button type="button" onclick="showTab('prices')"><span aria-hidden="true">¥</span><strong>価格履歴</strong><small>記録した価格を編集</small></button>
         <button type="button" onclick="showTab('charts')"><span aria-hidden="true">↗</span><strong>グラフ</strong><small>価格の変化を確認</small></button>
         <button type="button" onclick="showTab('data')"><span aria-hidden="true">⇩</span><strong>データ管理</strong><small>CSVとバックアップ</small></button>
@@ -309,6 +387,9 @@
 
   <div id="saveToast" class="save-toast" role="status" aria-live="polite" hidden>保存しました</div>
 
+  <script src="flyer-logic.js"></script>
+  <script src="shopping-logic.js"></script>
+  <script src="flyer-storage.js"></script>
   <script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"></script>
   <script src="app.js"></script>
 </body>

@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "flyer": {
+    "id": "lumiere-2026-10-14-19",
+    "storeName": "ルミエール（掲載店舗）",
+    "startsOn": "2026-10-14",
+    "endsOn": "2026-10-19",
+    "sourceName": "ルミエール.pdf",
+    "sourceHash": "c00b5906176caa14a77824dbecc08a77449b81f43f5775029f133c7a6ec5640e"
+  },
+  "items": [
+    {
+      "productName": "九州産 豚バラ薄切り",
+      "category": "",
+      "contentAmount": 100,
+      "quantityUnit": "g",
+      "amount": 179,
+      "tax": "税込",
+      "taxRate": null,
+      "itemSaleStart": "2026-10-14",
+      "itemSaleEnd": "2026-10-19",
+      "reviewStatus": "confirmed",
+      "sourcePage": 1,
+      "memo": "原本表記: (100g) 179円"
+    },
+    {
+      "productName": "九州産 豚ミンチ",
+      "category": "",
+      "contentAmount": 100,
+      "quantityUnit": "g",
+      "amount": 99,
+      "tax": "税込",
+      "taxRate": null,
+      "itemSaleStart": "2026-10-14",
+      "itemSaleEnd": "2026-10-19",
+      "reviewStatus": "confirmed",
+      "sourcePage": 1,
+      "memo": "原本表記: (100g) 99円"
+    },
+    {
+      "productName": "長崎産 白菜",
+      "category": "",
+      "contentAmount": "",
+      "quantityUnit": "カット",
+      "amount": 199,
+      "tax": "税込",
+      "taxRate": null,
+      "itemSaleStart": "2026-10-14",
+      "itemSaleEnd": "2026-10-19",
+      "reviewStatus": "confirmed",
+      "sourcePage": 1,
+      "memo": "原本表記: (1/4カット) 199円"
+    }
+  ]
+}

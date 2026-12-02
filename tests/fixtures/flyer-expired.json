@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "flyer": {
+    "id": "smoke-expired-20261001",
+    "storeName": "期限切れ店",
+    "startsOn": "2026-10-01",
+    "endsOn": "2026-10-07",
+    "sourceName": "期限切れ拒否テスト"
+  },
+  "items": [
+    {
+      "productName": "取り込まれてはいけない商品",
+      "amount": 1,
+      "tax": "税込"
+    }
+  ]
+}
